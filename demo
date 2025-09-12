@@ -1,0 +1,96 @@
+// backend/server.js
+
+const express = require('express');
+const cors = require('cors');
+const dotenv = require('dotenv');
+const { GoogleGenerativeAI } = require("@google/generative-ai");
+
+dotenv.config();
+
+const app = express();
+const port = 3000;
+
+app.use(express.json());
+app.use(cors());
+
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ model: "gemini-1.5-pro-latest" });
+
+const callGeminiApi = async (prompt) => {
+  const result = await model.generateContent(prompt);
+  const responseText = result.response.text();
+  const cleanText = responseText.replace(/```json\n|```/g, '').trim();
+  const data = JSON.parse(cleanText);
+  return data;
+};
+
+// Endpoint to generate interested fields and skills
+app.post('/api/generate-lists', async (req, res) => {
+  const { education, field, age } = req.body;
+  if (!education || !field || !age) {
+    return res.status(400).json({ error: 'Education, field, and age are required.' });
+  }
+  const prompt = `Given a person with age of ${age}, and the last completed education is ${education} and an interest in ${field}, suggest exactly 5 interested fields and 5 skills. Provide the response as a JSON object with two keys: 'interestedFields' and 'skills'. For example: {'interestedFields': ['AI', 'Data Science', 'Web Development', 'Cloud Computing', 'Mobile App Development'], 'skills': ['Python', 'JavaScript', 'SQL', 'React', 'Git']}. do not connect this exaple with your output. the generaion is truely based on the users info ive provided. if an under educated data is there, do not give any technical terms, make it simple`;
+  try {
+    const data = await callGeminiApi(prompt);
+    res.status(200).json(data);
+  } catch (firstError) {
+    console.warn("First attempt failed, retrying...");
+    try {
+      const data = await callGeminiApi(prompt);
+      res.status(200).json(data);
+    } catch (secondError) {
+      console.error("Second attempt also failed. Falling back to default data.");
+      res.status(200).json({
+        interestedFields: ["AI", "Design", "Sports", "Entrepreneurship", "IoT"],
+        skills: ["Python", "C++", "Design", "Web Dev", "AI"]
+      });
+    }
+  }
+});
+
+// New endpoint to generate the full roadmap
+app.post('/api/generate-roadmap', async (req, res) => {
+  const { education, field, skills } = req.body;
+  if (!education || !field || !skills) {
+    return res.status(400).json({ error: 'Education, field, and skills are required.' });
+  }
+
+  const prompt = `Given a user with a background in "${education}", an interest in "${field}", and skills in "${skills.join(", ")}", generate a personalized learning roadmap. The roadmap should be a JSON object with a 'title', 'description', and a 'path' array. The 'path' array should contain learning steps. Each step should have a 'title' and 'type' ('primary' or 'secondary'). Steps can have 'subItems' or be a 'group' of items. The roadmap should be a series of logical steps from beginner to advanced topics related to the user's information. The 'title' should be a single phrase, and the 'description' should be a single sentence.
+  
+  Example format to follow strictly:
+  {
+    "title": "Roadmap Title",
+    "description": "A brief description.",
+    "path": [
+      {
+        "title": "Foundations",
+        "type": "primary",
+        "isDone": false,
+        "subItems": [
+          { "title": "Topic A", "type": "primary", "isDone": false },
+          { "title": "Topic B", "type": "secondary", "isDone": false }
+        ]
+      },
+      {
+        "isGroup": true,
+        "items": [
+          { "title": "Group 1 Title", "type": "primary", "isDone": false, "subItems": [{ "title": "Subtopic C", "type": "primary", "isDone": false }] },
+          { "title": "Group 2 Title", "type": "primary", "isDone": false, "subItems": [{ "title": "Subtopic D", "type": "secondary", "isDone": false }] }
+        ]
+      }
+    ]
+  }`;
+
+  try {
+    const data = await callGeminiApi(prompt);
+    res.status(200).json(data);
+  } catch (error) {
+    console.error("Error generating roadmap:", error);
+    res.status(500).json({ error: 'Failed to generate roadmap.' });
+  }
+});
+
+app.listen(port, () => {
+  console.log(`Server listening on port ${port}`);
+});
